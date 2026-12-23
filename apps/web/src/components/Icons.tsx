@@ -320,3 +320,39 @@ export function LockIcon(props: IconProps) {
     </BaseIcon>
   );
 }
+
+export function ReceiptIcon(props: IconProps) {
+  return (
+    <BaseIcon {...props}>
+      <path d="M4 3h16v18l-2.5-1.5L15 21l-3-1.5L9 21l-2.5-1.5L4 21V3Z" />
+      <path d="M8 8h8M8 12h8M8 16h5" />
+    </BaseIcon>
+  );
+}
+
+export function PrinterIcon(props: IconProps) {
+  return (
+    <BaseIcon {...props}>
+      <path d="M6 9V3h12v6" />
+      <path d="M6 18H4a2 2 0 0 1-2-2v-5a2 2 0 0 1 2-2h16a2 2 0 0 1 2 2v5a2 2 0 0 1-2 2h-2" />
+      <rect x="6" y="14" width="12" height="7" rx="1" />
+    </BaseIcon>
+  );
+}
+
+export function BarcodeIcon(props: IconProps) {
+  return (
+    <BaseIcon {...props}>
+      <path d="M3 5v14M7 5v14M11 5v14M14 5v14M18 5v14M21 5v14" />
+    </BaseIcon>
+  );
+}
+
+export function UploadIcon(props: IconProps) {
+  return (
+    <BaseIcon {...props}>
+      <path d="M12 16V4m0 0-4 4m4-4 4 4" />
+      <path d="M4 16v2a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-2" />
+    </BaseIcon>
+  );
+}

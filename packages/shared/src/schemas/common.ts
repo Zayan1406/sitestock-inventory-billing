@@ -91,6 +91,9 @@ export const storeStatusResponseSchema = z.object({
     materialConsumptions: z.number().int().nonnegative(),
     materialReturns: z.number().int().nonnegative(),
     materialWastages: z.number().int().nonnegative(),
+    bills: z.number().int().nonnegative(),
+    billingMachines: z.number().int().nonnegative(),
+    printJobs: z.number().int().nonnegative(),
   }),
 });
 

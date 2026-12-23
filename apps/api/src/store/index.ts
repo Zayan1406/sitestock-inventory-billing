@@ -9,10 +9,13 @@ import { InMemorySessionStore } from './in-memory-sessions.js';
 import { KeyedMutex } from '../lib/keyed-mutex.js';
 import { seedDemoData } from './seed-demo.js';
 import type {
+  Bill,
+  BillingMachine,
   DataStore,
   DataStoreStatus,
   Material,
   MaterialCategory,
+  PrintJob,
   Site,
   Supplier,
   User,
@@ -43,6 +46,9 @@ export function createDataStore(): DataStore {
   const materialReturnWriter = materialReturnStore.createWriter(stockLedger);
   const materialWastageStore = new MaterialWastageBackingStore();
   const materialWastageWriter = materialWastageStore.createWriter(stockLedger);
+  const bills = new InMemoryCollection<Bill>('Bill');
+  const billingMachines = new InMemoryCollection<BillingMachine>('BillingMachine');
+  const printJobs = new InMemoryCollection<PrintJob>('PrintJob');
   const users = new InMemoryCollection<User>('User');
   const sessions = new InMemorySessionStore();
 
@@ -69,6 +75,9 @@ export function createDataStore(): DataStore {
     materialReturnWriter,
     materialWastages: materialWastageStore.reader,
     materialWastageWriter,
+    bills,
+    billingMachines,
+    printJobs,
     users,
     sessions,
 
@@ -84,6 +93,9 @@ export function createDataStore(): DataStore {
         warehouses,
         sites,
         stockLedger,
+        bills,
+        billingMachines,
+        printJobs,
       });
 
       demoDataLoaded = true;
@@ -112,6 +124,9 @@ export function createDataStore(): DataStore {
           materialConsumptions: materialConsumptionStore.reader.count(),
           materialReturns: materialReturnStore.reader.count(),
           materialWastages: materialWastageStore.reader.count(),
+          bills: bills.count(),
+          billingMachines: billingMachines.count(),
+          printJobs: printJobs.count(),
         },
       };
     },

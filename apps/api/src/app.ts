@@ -26,6 +26,7 @@ import { registerGoodsReceiptRoutes } from './modules/goods-receipts/goods-recei
 import { registerConsumptionRoutes } from './modules/consumptions/consumptions.routes.js';
 import { registerReturnRoutes } from './modules/returns/returns.routes.js';
 import { registerWastageRoutes } from './modules/wastages/wastages.routes.js';
+import { registerBillingRoutes } from './modules/billing/billing.routes.js';
 import { registerDashboardRoutes } from './modules/dashboard/dashboard.routes.js';
 import { registerReportRoutes } from './modules/reports/reports.routes.js';
 import { registerAuthRoutes } from './modules/auth/auth.routes.js';
@@ -128,6 +129,7 @@ export async function buildApp(env: ApiEnv, options: BuildAppOptions = {}) {
   await registerConsumptionRoutes(app, { store, env });
   await registerReturnRoutes(app, { store, env });
   await registerWastageRoutes(app, { store, env });
+  await registerBillingRoutes(app, { store, env });
   await registerDashboardRoutes(app, { store, env });
   await registerReportRoutes(app, { store, env });
   await registerAuthRoutes(app, { store, env });

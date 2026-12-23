@@ -14,6 +14,7 @@ export * from './schemas/goods-receipts.js';
 export * from './schemas/consumptions.js';
 export * from './schemas/returns.js';
 export * from './schemas/wastages.js';
+export * from './schemas/billing.js';
 export * from './schemas/dashboard.js';
 export * from './schemas/reports.js';
 export * from './schemas/auth.js';

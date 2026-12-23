@@ -31,6 +31,9 @@ describe('in-memory data store', () => {
       materialConsumptions: 0,
       materialReturns: 0,
       materialWastages: 0,
+      bills: 3,
+      billingMachines: 6,
+      printJobs: 1,
     });
 
     const secondLoad = store.loadDemoDataOnce();

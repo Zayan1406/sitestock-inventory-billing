@@ -13,6 +13,8 @@ import {
   LedgerIcon,
   LogOutIcon,
   MenuIcon,
+  PrinterIcon,
+  ReceiptIcon,
   RefreshIcon,
   ShieldIcon,
   SlidersIcon,
@@ -38,6 +40,7 @@ import { returnKeys } from '../features/returns/api.js';
 import { wastageKeys } from '../features/wastages/api.js';
 import { reportKeys } from '../features/reports/api.js';
 import { userKeys } from '../features/users/api.js';
+import { billingKeys } from '../features/billing/api.js';
 
 interface NavItem {
   to: string;
@@ -91,6 +94,26 @@ const NAV_SECTIONS: NavSection[] = [
         icon: (p) => <LedgerIcon {...p} />,
         requiredPermissions: [PERMISSIONS.STOCK_READ, PERMISSIONS.WAREHOUSES_READ],
         allowSupervisorWithPermissions: [PERMISSIONS.STOCK_READ],
+      },
+    ],
+  },
+  {
+    id: 'billing',
+    label: 'Billing & POS',
+    items: [
+      {
+        to: '/billing',
+        label: 'POS Billing',
+        icon: (p) => <ReceiptIcon {...p} />,
+        requiredPermissions: [PERMISSIONS.BILLS_READ],
+        allowSupervisorWithPermissions: [PERMISSIONS.BILLS_READ],
+      },
+      {
+        to: '/billing/machines',
+        label: 'Billing Machines',
+        icon: (p) => <PrinterIcon {...p} />,
+        requiredPermissions: [PERMISSIONS.BILLS_READ],
+        allowSupervisorWithPermissions: [PERMISSIONS.BILLS_READ],
       },
     ],
   },
@@ -244,6 +267,18 @@ const PAGE_TITLES: Record<string, { title: string; subtitle: string }> = {
     title: 'Reports',
     subtitle: 'Exportable stock, movement, and valuation summaries',
   },
+  '/billing': {
+    title: 'Billing & POS',
+    subtitle: 'Create GST invoices, accept payments, and sync inventory automatically',
+  },
+  '/billing/invoices': {
+    title: 'Invoices & Bills',
+    subtitle: 'Manage invoices, payments, imports, and CSV exports',
+  },
+  '/billing/machines': {
+    title: 'Billing Machines',
+    subtitle: 'Connect any thermal printer, POS terminal, barcode scanner, or webhook bridge',
+  },
   '/admin/users': {
     title: 'Users',
     subtitle: 'Manage team access, roles, and site assignments',
@@ -274,8 +309,8 @@ function isNavItemActive(to: string, pathname: string, search: string): boolean 
     return true;
   }
 
-  if (to === '/') {
-    return pathname === '/';
+  if (to === '/' || to === '/billing') {
+    return pathname === to;
   }
   return pathname === to || pathname.startsWith(`${to}/`);
 }
@@ -303,6 +338,7 @@ export function AppShell({ children }: { children: ReactNode }) {
   const isFetchingWastages = useIsFetching({ queryKey: wastageKeys.all }) > 0;
   const isFetchingReports = useIsFetching({ queryKey: reportKeys.all }) > 0;
   const isFetchingUsers = useIsFetching({ queryKey: userKeys.all }) > 0;
+  const isFetchingBilling = useIsFetching({ queryKey: billingKeys.all }) > 0;
   const isFetching =
     isFetchingDashboard ||
     isFetchingCategories ||
@@ -317,7 +353,8 @@ export function AppShell({ children }: { children: ReactNode }) {
     isFetchingReturns ||
     isFetchingWastages ||
     isFetchingReports ||
-    isFetchingUsers;
+    isFetchingUsers ||
+    isFetchingBilling;
   const storeStatus = useStoreStatus();
 
   const visibleSections = NAV_SECTIONS.map((section) => ({
@@ -369,6 +406,7 @@ export function AppShell({ children }: { children: ReactNode }) {
     void queryClient.invalidateQueries({ queryKey: wastageKeys.all });
     void queryClient.invalidateQueries({ queryKey: reportKeys.all });
     void queryClient.invalidateQueries({ queryKey: userKeys.all });
+    void queryClient.invalidateQueries({ queryKey: billingKeys.all });
   }
 
   async function handleLogout() {

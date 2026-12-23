@@ -64,6 +64,9 @@ const STORE_STATUS = {
     materialConsumptions: 0,
     materialReturns: 0,
     materialWastages: 0,
+    bills: 0,
+    billingMachines: 0,
+    printJobs: 0,
   },
 };
 

@@ -1,6 +1,18 @@
 import type {
+  BillStatus,
+  BillType,
+  BillingCommandLanguage,
+  BillingConnectionProtocol,
+  BillingMachineType,
+  GstSupplyType,
   LocationType,
+  MachineStatus,
   MeasurementUnit,
+  PaperWidth,
+  PaymentMethod,
+  PaymentStatus,
+  PrintJobStatus,
+  PrintJobType,
   PurchaseOrderStatus,
   ReturnReason,
   SiteStatus,
@@ -643,6 +655,156 @@ export interface PurchaseOrderWriter {
   runExclusive<T>(purchaseOrderId: string, fn: () => Promise<T> | T): Promise<T>;
 }
 
+export interface BillItem {
+  readonly id: string;
+  readonly materialId?: string | undefined;
+  readonly skuCode?: string | undefined;
+  readonly description: string;
+  readonly hsnCode?: string | undefined;
+  readonly unit: MeasurementUnit;
+  readonly quantity: string;
+  readonly unitPrice: string;
+  readonly discountPercent: number;
+  readonly discountAmount: string;
+  readonly taxableAmount: string;
+  readonly taxRate: number;
+  readonly cgstAmount: string;
+  readonly sgstAmount: string;
+  readonly igstAmount: string;
+  readonly taxAmount: string;
+  readonly lineTotal: string;
+  readonly movementId?: string | undefined;
+}
+
+export interface BillPayment {
+  readonly id: string;
+  readonly method: PaymentMethod;
+  readonly amount: string;
+  readonly referenceNumber?: string | undefined;
+  readonly paidAt: string;
+  readonly note?: string | undefined;
+  readonly recordedBy?: string | undefined;
+}
+
+export interface Bill extends BaseEntity {
+  readonly billNumber: string;
+  readonly billType: BillType;
+  readonly status: BillStatus;
+  readonly paymentStatus: PaymentStatus;
+  readonly billDate: string;
+  readonly dueDate?: string | undefined;
+  readonly currencyCode: string;
+  readonly supplyType: GstSupplyType;
+  readonly partyName: string;
+  readonly partyPhone?: string | undefined;
+  readonly partyEmail?: string | undefined;
+  readonly partyGstin?: string | undefined;
+  readonly partyAddress?: string | undefined;
+  readonly locationType?: LocationType | undefined;
+  readonly locationId?: string | undefined;
+  readonly siteId?: string | undefined;
+  readonly supplierId?: string | undefined;
+  readonly purchaseOrderId?: string | undefined;
+  readonly sourceMachineId?: string | undefined;
+  readonly externalMachineRef?: string | undefined;
+  readonly deductStock: boolean;
+  readonly stockDeducted: boolean;
+  readonly items: BillItem[];
+  readonly payments: BillPayment[];
+  readonly subtotal: string;
+  readonly discountTotal: string;
+  readonly taxableTotal: string;
+  readonly cgstTotal: string;
+  readonly sgstTotal: string;
+  readonly igstTotal: string;
+  readonly taxTotal: string;
+  readonly roundOff: string;
+  readonly grandTotal: string;
+  readonly paidAmount: string;
+  readonly balanceDue: string;
+  readonly notes?: string | undefined;
+  readonly voidReason?: string | undefined;
+  readonly actorId?: string | undefined;
+  readonly approvedBy?: string | undefined;
+  readonly approvedAt?: string | undefined;
+  readonly idempotencyKey?: string | undefined;
+}
+
+export interface MachineConnectionConfigRecord {
+  readonly host?: string | undefined;
+  readonly port?: number | undefined;
+  readonly timeoutMs?: number | undefined;
+  readonly baudRate?: number | undefined;
+  readonly dataBits?: 7 | 8 | undefined;
+  readonly stopBits?: 1 | 2 | undefined;
+  readonly parity?: 'none' | 'even' | 'odd' | undefined;
+  readonly vendorId?: string | undefined;
+  readonly productId?: string | undefined;
+  readonly bluetoothServiceUuid?: string | undefined;
+  readonly bluetoothCharacteristicUuid?: string | undefined;
+  readonly webhookUrl?: string | undefined;
+  readonly httpMethod?: 'POST' | 'PUT' | undefined;
+  readonly authHeaderName?: string | undefined;
+  readonly authTokenMasked?: string | undefined;
+  readonly scannerPrefix?: string | undefined;
+  readonly scannerSuffix?: 'ENTER' | 'TAB' | 'NONE' | undefined;
+  readonly maxKeyIntervalMs?: number | undefined;
+  readonly exportFormat?: 'CSV' | 'JSON' | 'TXT' | 'BIN' | 'ZPL' | undefined;
+  readonly delimiter?: string | undefined;
+}
+
+export interface MachineTemplateConfigRecord {
+  readonly businessName: string;
+  readonly businessGstin?: string | undefined;
+  readonly businessAddress?: string | undefined;
+  readonly businessPhone?: string | undefined;
+  readonly upiId?: string | undefined;
+  readonly headerText?: string | undefined;
+  readonly footerText: string;
+  readonly paperWidth: PaperWidth;
+  readonly charsPerLine: number;
+  readonly copies: number;
+  readonly autoCut: boolean;
+  readonly openCashDrawer: boolean;
+  readonly beepOnPrint: boolean;
+  readonly printQrCode: boolean;
+  readonly showTaxBreakdown: boolean;
+  readonly showHsnCodes: boolean;
+}
+
+export interface BillingMachine extends BaseEntity {
+  readonly name: string;
+  readonly manufacturer: string;
+  readonly model: string;
+  readonly machineType: BillingMachineType;
+  readonly protocol: BillingConnectionProtocol;
+  readonly commandLanguage: BillingCommandLanguage;
+  readonly locationLabel?: string | undefined;
+  readonly isDefault: boolean;
+  readonly isActive: boolean;
+  readonly status: MachineStatus;
+  readonly lastSeenAt?: string | undefined;
+  readonly lastError?: string | undefined;
+  readonly connectionConfig: MachineConnectionConfigRecord;
+  readonly templateConfig: MachineTemplateConfigRecord;
+  readonly notes?: string | undefined;
+}
+
+export interface PrintJob extends BaseEntity {
+  readonly machineId: string;
+  readonly machineName: string;
+  readonly billId?: string | undefined;
+  readonly billNumber?: string | undefined;
+  readonly jobType: PrintJobType;
+  readonly protocol: BillingConnectionProtocol;
+  readonly commandLanguage: BillingCommandLanguage;
+  readonly status: PrintJobStatus;
+  readonly payloadBytes: number;
+  readonly payloadPreview: string;
+  readonly message?: string | undefined;
+  readonly actorId?: string | undefined;
+}
+
 export interface DataStoreCollectionCounts {
   readonly materialCategories: number;
   readonly materials: number;
@@ -657,6 +819,9 @@ export interface DataStoreCollectionCounts {
   readonly materialConsumptions: number;
   readonly materialReturns: number;
   readonly materialWastages: number;
+  readonly bills: number;
+  readonly billingMachines: number;
+  readonly printJobs: number;
 }
 
 export interface DataStoreStatus {
@@ -688,6 +853,9 @@ export interface DataStore {
   readonly materialReturnWriter: MaterialReturnWriter;
   readonly materialWastages: MaterialWastageReadRepository;
   readonly materialWastageWriter: MaterialWastageWriter;
+  readonly bills: CrudRepository<Bill>;
+  readonly billingMachines: CrudRepository<BillingMachine>;
+  readonly printJobs: CrudRepository<PrintJob>;
   readonly users: CrudRepository<User>;
   readonly sessions: SessionStore;
   loadDemoDataOnce(): boolean;

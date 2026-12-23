@@ -48,6 +48,9 @@ function createLookupMock(handler: (url: string) => Response | undefined) {
           materialConsumptions: 1,
           materialReturns: 1,
           materialWastages: 1,
+          bills: 0,
+          billingMachines: 0,
+          printJobs: 0,
         },
       });
     }

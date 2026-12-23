@@ -85,6 +85,9 @@ const ReportsPage = lazy(() =>
 const UsersPage = lazy(() =>
   import('../features/users/UsersPage.js').then((m) => ({ default: m.UsersPage })),
 );
+const BillingPage = lazy(() =>
+  import('../features/billing/BillingPage.js').then((m) => ({ default: m.BillingPage })),
+);
 
 const queryClient = createQueryClient();
 
@@ -281,6 +284,30 @@ function ProtectedLayout() {
                     permissions={[PERMISSIONS.REPORTS_READ, PERMISSIONS.WAREHOUSES_READ]}
                   >
                     <ReportsPage />
+                  </RequirePermission>
+                }
+              />
+              <Route
+                path="/billing"
+                element={
+                  <RequirePermission permissions={[PERMISSIONS.BILLS_READ]}>
+                    <BillingPage defaultTab="pos" />
+                  </RequirePermission>
+                }
+              />
+              <Route
+                path="/billing/invoices"
+                element={
+                  <RequirePermission permissions={[PERMISSIONS.BILLS_READ]}>
+                    <BillingPage defaultTab="bills" />
+                  </RequirePermission>
+                }
+              />
+              <Route
+                path="/billing/machines"
+                element={
+                  <RequirePermission permissions={[PERMISSIONS.BILLS_READ]}>
+                    <BillingPage defaultTab="machines" />
                   </RequirePermission>
                 }
               />

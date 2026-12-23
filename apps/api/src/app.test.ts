@@ -42,6 +42,9 @@ describe('@inventory/api foundation', () => {
           materialConsumptions: 0,
           materialReturns: 0,
           materialWastages: 0,
+          bills: 3,
+          billingMachines: 6,
+          printJobs: 1,
         },
       });
       // Ensure raw internal records are not exposed
