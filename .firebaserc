@@ -1,0 +1,6 @@
+{
+  "projects": {
+    "default": "knowledgeable-rider-mtpdm",
+    "production": "knowledgeable-rider-mtpdm"
+  }
+}

@@ -2,7 +2,10 @@ import { parseApiEnv } from './config/env.js';
 import { buildApp } from './app.js';
 
 async function main() {
-  const env = parseApiEnv(process.env);
+  const env = parseApiEnv({
+    ...process.env,
+    API_PORT: process.env.PORT ?? process.env.API_PORT,
+  });
   const app = await buildApp(env);
 
   await app.listen({

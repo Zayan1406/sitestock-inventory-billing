@@ -1,3 +1,5 @@
+import fs from 'node:fs';
+import path from 'node:path';
 import type { FastifyInstance } from 'fastify';
 import { AppError } from '../lib/errors.js';
 
@@ -6,8 +8,78 @@ interface ValidationIssueLike {
   message?: string;
 }
 
-export function registerErrorHandler(app: FastifyInstance): void {
+const STATIC_MIME_TYPES: Record<string, string> = {
+  '.html': 'text/html; charset=utf-8',
+  '.js': 'application/javascript; charset=utf-8',
+  '.mjs': 'application/javascript; charset=utf-8',
+  '.css': 'text/css; charset=utf-8',
+  '.json': 'application/json; charset=utf-8',
+  '.svg': 'image/svg+xml',
+  '.png': 'image/png',
+  '.jpg': 'image/jpeg',
+  '.jpeg': 'image/jpeg',
+  '.webp': 'image/webp',
+  '.ico': 'image/x-icon',
+  '.woff': 'font/woff',
+  '.woff2': 'font/woff2',
+};
+
+export interface ErrorHandlerOptions {
+  staticRoot?: string | null;
+}
+
+export function registerErrorHandler(
+  app: FastifyInstance,
+  options: ErrorHandlerOptions = {},
+): void {
+  const resolvedRoot = options.staticRoot ? path.resolve(options.staticRoot) : null;
+  const indexPath = resolvedRoot ? path.join(resolvedRoot, 'index.html') : null;
+
   app.setNotFoundHandler((request, reply) => {
+    const urlPath = (request.url.split('?')[0] ?? '/').trim();
+    if (
+      resolvedRoot &&
+      indexPath &&
+      request.method === 'GET' &&
+      !urlPath.startsWith('/api/') &&
+      !urlPath.startsWith('/health/')
+    ) {
+      let safeDecoded = '/';
+      try {
+        safeDecoded = decodeURIComponent(urlPath);
+      } catch {
+        safeDecoded = '/';
+      }
+      const safeRel = path.normalize(safeDecoded).replace(/^(\.\.(\/|\\|$))+/, '');
+      const candidate = path.resolve(
+        resolvedRoot,
+        `.${safeRel.startsWith('/') ? '' : '/'}${safeRel}`,
+      );
+      if (
+        candidate.startsWith(resolvedRoot + path.sep) &&
+        fs.existsSync(candidate) &&
+        fs.statSync(candidate).isFile()
+      ) {
+        const ext = path.extname(candidate).toLowerCase();
+        void reply
+          .header('Content-Type', STATIC_MIME_TYPES[ext] ?? 'application/octet-stream')
+          .header(
+            'Cache-Control',
+            ext === '.html' ? 'no-cache' : 'public, max-age=31536000, immutable',
+          )
+          .send(fs.readFileSync(candidate));
+        return;
+      }
+
+      if (fs.existsSync(indexPath)) {
+        void reply
+          .header('Content-Type', 'text/html; charset=utf-8')
+          .header('Cache-Control', 'no-cache')
+          .send(fs.readFileSync(indexPath));
+        return;
+      }
+    }
+
     void reply.status(404).send({
       error: {
         code: 'ROUTE_NOT_FOUND',

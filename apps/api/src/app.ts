@@ -1,3 +1,5 @@
+import fs from 'node:fs';
+import path from 'node:path';
 import Fastify from 'fastify';
 import cookie from '@fastify/cookie';
 import cors from '@fastify/cors';
@@ -55,18 +57,35 @@ export async function buildApp(env: ApiEnv, options: BuildAppOptions = {}) {
 
   const allowedOrigins = new Set(parseAllowedOrigins(env.CORS_ORIGIN));
   await app.register(cors, {
-    origin: (origin, callback) => {
-      // Allow same-origin / non-browser requests without an Origin header (health probes, Vite proxy).
+    delegator: (req, callback) => {
+      const origin = req.headers.origin;
+      const forwardedHost = Array.isArray(req.headers['x-forwarded-host'])
+        ? req.headers['x-forwarded-host'][0]
+        : req.headers['x-forwarded-host'];
+      const requestHost = (forwardedHost ?? req.headers.host ?? '').split(',')[0]?.trim();
+
+      let allowOrigin = false;
       if (!origin) {
-        callback(null, true);
-        return;
+        allowOrigin = true;
+      } else if (allowedOrigins.has(origin)) {
+        allowOrigin = true;
+      } else if (requestHost) {
+        try {
+          if (new URL(origin).host === requestHost) {
+            allowOrigin = true;
+          }
+        } catch {
+          allowOrigin = false;
+        }
       }
-      // Reflect only explicitly configured origins; never combine wildcard '*' with credentials.
-      callback(null, allowedOrigins.has(origin));
+
+      callback(null, {
+        origin: allowOrigin,
+        credentials: true,
+        methods: ['GET', 'POST', 'PATCH', 'DELETE', 'OPTIONS'],
+        allowedHeaders: ['Content-Type', 'Accept', 'Idempotency-Key'],
+      });
     },
-    credentials: true,
-    methods: ['GET', 'POST', 'PATCH', 'DELETE', 'OPTIONS'],
-    allowedHeaders: ['Content-Type', 'Accept', 'Idempotency-Key'],
   });
 
   await app.register(cookie);
@@ -84,7 +103,18 @@ export async function buildApp(env: ApiEnv, options: BuildAppOptions = {}) {
   });
   app.setValidatorCompiler(validatorCompiler);
   app.setSerializerCompiler(serializerCompiler);
-  registerErrorHandler(app);
+
+  const webDistDir = path.resolve(process.cwd(), 'apps/web/dist');
+  const altWebDistDir = path.resolve(process.cwd(), '../web/dist');
+  const staticRoot =
+    env.NODE_ENV === 'test'
+      ? null
+      : fs.existsSync(webDistDir)
+        ? webDistDir
+        : fs.existsSync(altWebDistDir)
+          ? altWebDistDir
+          : null;
+  registerErrorHandler(app, { staticRoot });
 
   await app.register(swagger, {
     openapi: {
