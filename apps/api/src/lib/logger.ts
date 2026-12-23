@@ -1,5 +1,17 @@
+import { createRequire } from 'node:module';
 import type { FastifyServerOptions } from 'fastify';
 import type { ApiEnv } from '../config/env.js';
+
+const require = createRequire(import.meta.url);
+
+function hasPinoPretty(): boolean {
+  try {
+    require.resolve('pino-pretty');
+    return true;
+  } catch {
+    return false;
+  }
+}
 
 export function buildLoggerOptions(
   env: Pick<ApiEnv, 'NODE_ENV' | 'LOG_LEVEL'>,
@@ -26,7 +38,7 @@ export function buildLoggerOptions(
     },
   };
 
-  if (env.NODE_ENV === 'development') {
+  if (env.NODE_ENV === 'development' && hasPinoPretty()) {
     return {
       ...base,
       transport: {
