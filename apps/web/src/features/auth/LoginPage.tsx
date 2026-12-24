@@ -2,8 +2,17 @@ import { useState } from 'react';
 import { Navigate, useLocation, useNavigate } from 'react-router';
 import { useForm } from 'react-hook-form';
 import { zodResolver } from '@hookform/resolvers/zod';
-import { loginRequestSchema, type LoginRequest } from '@inventory/shared';
-import { EyeIcon, EyeOffIcon, LockIcon } from '../../components/Icons.js';
+import { loginRequestSchema, type LoginRequest, type UserRole } from '@inventory/shared';
+import {
+  AlertIcon,
+  BarcodeIcon,
+  CheckCircleIcon,
+  EyeIcon,
+  EyeOffIcon,
+  LockIcon,
+  PrinterIcon,
+  ReceiptIcon,
+} from '../../components/Icons.js';
 import {
   Button,
   FeedbackBanner,
@@ -12,13 +21,20 @@ import {
   LABEL_CLASS,
   LoadingBlock,
 } from '../../components/ui.js';
-import type { UserRole } from '@inventory/shared';
 import { ApiClientError } from '../../lib/api-client.js';
 import { resolveDefaultRouteForPermissions, useAuth } from './AuthProvider.js';
 
 interface LocationState {
   from?: { pathname: string; search?: string; hash?: string };
 }
+
+const DEMO_ACCOUNTS = [
+  { label: 'Admin', email: 'admin@sitestock.demo', role: 'Full access + Billing' },
+  { label: 'Inventory', email: 'inventory@sitestock.demo', role: 'Stock & Billing' },
+  { label: 'Warehouse', email: 'warehouse@sitestock.demo', role: 'GRN & POS' },
+  { label: 'Supervisor', email: 'supervisor@sitestock.demo', role: 'Site operations' },
+  { label: 'Viewer', email: 'viewer@sitestock.demo', role: 'Read-only' },
+] as const;
 
 function resolvePostLoginPath(
   state: LocationState | null,
@@ -53,6 +69,7 @@ export function LoginPage() {
   const {
     register,
     handleSubmit,
+    setValue,
     formState: { errors, isSubmitting },
   } = useForm<LoginRequest>({
     resolver: zodResolver(loginRequestSchema),
@@ -80,7 +97,6 @@ export function LoginPage() {
 
     try {
       await login(values);
-      // Auth state is updated; if a prior URL exists navigate directly to it.
       const target = locationState?.from?.pathname
         ? `${locationState.from.pathname}${locationState.from.search ?? ''}${locationState.from.hash ?? ''}`
         : null;
@@ -117,57 +133,120 @@ export function LoginPage() {
   }
 
   return (
-    <div className="flex min-h-screen flex-col items-center justify-center bg-[#F5F2EC] px-4 py-8 text-[#1E2421] sm:py-12">
-      <div className="w-full max-w-4xl">
-        <div className="grid overflow-hidden rounded-2xl border border-[#E6E0D4] bg-white shadow-[0_14px_40px_-20px_rgba(30,36,33,0.18)] lg:grid-cols-[5fr_6fr]">
-          <div className="flex flex-col justify-between bg-[#1F2D2B] px-6 py-7 text-[#F5F2EC] sm:px-8 sm:py-9 lg:px-10 lg:py-11">
-            <div>
-              <div className="flex items-center gap-3.5">
-                <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-[#C26D3A] text-base font-bold tracking-tight text-white">
-                  SB
+    <div className="min-h-screen bg-[#F5F2EC] text-[#1E2421]">
+      {/* Clean top bar */}
+      <header className="mx-auto flex max-w-7xl items-center justify-between px-6 py-5">
+        <div className="flex items-center gap-3">
+          <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-[#1F2D2B] text-sm font-bold tracking-tight text-[#F7F4EE] ring-2 ring-[#C26D3A]/40">
+            SS
+          </div>
+          <div>
+            <p className="text-base font-bold tracking-tight text-[#1E2421]">SiteStock</p>
+            <p className="text-[11px] font-medium text-[#66625B]">Inventory &amp; POS Billing</p>
+          </div>
+        </div>
+        <div className="hidden items-center gap-5 text-xs font-medium text-[#5F5B53] sm:flex">
+          <span className="inline-flex items-center gap-1.5">
+            <CheckCircleIcon className="h-3.5 w-3.5 text-[#256341]" />
+            Real-time Stock Ledger
+          </span>
+          <span className="inline-flex items-center gap-1.5">
+            <AlertIcon className="h-3.5 w-3.5 text-[#C26D3A]" />
+            ≤10% Critical Alerts
+          </span>
+          <span className="inline-flex items-center gap-1.5">
+            <PrinterIcon className="h-3.5 w-3.5 text-[#305568]" />
+            Universal Machine Hub
+          </span>
+        </div>
+      </header>
+
+      <main className="mx-auto grid max-w-7xl items-center gap-8 px-6 pb-12 pt-2 lg:grid-cols-12 lg:gap-12 lg:pt-8">
+        {/* Left Hero Showcase */}
+        <section className="space-y-7 lg:col-span-7">
+          <div className="relative overflow-hidden rounded-3xl bg-[#1B2826] p-8 text-[#F5F2EC] shadow-[0_24px_60px_-24px_rgba(27,40,38,0.45)] sm:p-10">
+            <div
+              className="pointer-events-none absolute -right-24 -top-24 h-72 w-72 rounded-full opacity-25 blur-3xl"
+              style={{ background: 'radial-gradient(circle, #D98245 0%, transparent 70%)' }}
+            />
+            <div
+              className="pointer-events-none absolute -bottom-24 -left-24 h-72 w-72 rounded-full opacity-20 blur-3xl"
+              style={{ background: 'radial-gradient(circle, #3F7A6D 0%, transparent 70%)' }}
+            />
+
+            <div className="relative">
+              <p className="text-xs font-semibold tracking-widest text-[#F2C39A] uppercase">
+                Construction ERP · Live POS Billing
+              </p>
+              <h1 className="mt-3 text-3xl font-bold leading-tight tracking-tight text-white sm:text-4xl lg:text-[2.6rem]">
+                Every bag, bar, and bill tracked in one fast ledger.
+              </h1>
+              <p className="mt-4 max-w-xl text-sm leading-relaxed text-[#C7CFCB] sm:text-base">
+                Run warehouses, active sites, GST invoicing, and{' '}
+                <span className="font-semibold text-white">any billing machine</span> your counter
+                already owns — with automatic stock deduction and instant alerts when stock hits
+                10%.
+              </p>
+
+              {/* 3 Live Feature Pillars */}
+              <div className="mt-7 grid gap-3 sm:grid-cols-3">
+                <div className="rounded-2xl bg-[#243633] p-4 ring-1 ring-white/10">
+                  <ReceiptIcon className="h-5 w-5 text-[#F2C39A]" />
+                  <p className="mt-2.5 text-sm font-semibold text-white">Auto Stock Sync</p>
+                  <p className="mt-1 text-xs leading-relaxed text-[#B6C0BC]">
+                    Every issued bill deducts real warehouse/site inventory and restores on void.
+                  </p>
                 </div>
-                <div>
-                  <h1 className="text-xl font-semibold tracking-tight text-white">SiteStock</h1>
-                  <p className="text-xs text-[#C7CFCB]">
-                    Construction Material Inventory Management
+                <div className="rounded-2xl bg-[#243633] p-4 ring-1 ring-white/10">
+                  <AlertIcon className="h-5 w-5 text-[#F2A68C]" />
+                  <p className="mt-2.5 text-sm font-semibold text-white">≤10% Alerts</p>
+                  <p className="mt-1 text-xs leading-relaxed text-[#B6C0BC]">
+                    Instant critical banner, chime &amp; header bell the moment stock drops to 10%.
+                  </p>
+                </div>
+                <div className="rounded-2xl bg-[#243633] p-4 ring-1 ring-white/10">
+                  <BarcodeIcon className="h-5 w-5 text-[#9AD1B8]" />
+                  <p className="mt-2.5 text-sm font-semibold text-white">Any Machine</p>
+                  <p className="mt-1 text-xs leading-relaxed text-[#B6C0BC]">
+                    ESC/POS, USB-Serial, Bluetooth 58/80mm, Zebra ZPL, Barcode &amp; A4 GST.
                   </p>
                 </div>
               </div>
 
-              <div className="mt-8 hidden lg:block">
-                <p className="max-w-xs text-lg leading-relaxed font-medium text-[#F5F2EC]">
-                  Quiet precision for materials, deliveries, and active job sites.
-                </p>
-                <p className="mt-3 max-w-xs text-sm leading-relaxed text-[#B6C0BC]">
-                  Track central warehouse stock, site allocations, supplier receipts, and movements
-                  from a single ledger.
-                </p>
+              {/* Compact Metrics Strip */}
+              <div className="mt-7 flex flex-wrap gap-x-8 gap-y-3 border-t border-white/10 pt-5 text-xs">
+                <div>
+                  <p className="text-lg font-bold text-white">12</p>
+                  <p className="text-[#A8B6B2]">Machine presets</p>
+                </div>
+                <div>
+                  <p className="text-lg font-bold text-white">9 Units</p>
+                  <p className="text-[#A8B6B2]">Zero float drift (BigInt)</p>
+                </div>
+                <div>
+                  <p className="text-lg font-bold text-white">GST Ready</p>
+                  <p className="text-[#A8B6B2]">CGST / SGST / IGST</p>
+                </div>
+                <div>
+                  <p className="text-lg font-bold text-white">5 Roles</p>
+                  <p className="text-[#A8B6B2]">RBAC secured sessions</p>
+                </div>
               </div>
             </div>
-
-            <div className="mt-10 hidden border-t border-[#314441] pt-5 lg:block">
-              <dl className="grid grid-cols-2 gap-x-4 gap-y-3 text-xs">
-                <div>
-                  <dt className="text-[#99A6A1]">Coverage</dt>
-                  <dd className="mt-0.5 font-medium text-[#F5F2EC]">Warehouses &amp; sites</dd>
-                </div>
-                <div>
-                  <dt className="text-[#99A6A1]">Traceability</dt>
-                  <dd className="mt-0.5 font-medium text-[#F5F2EC]">Full audit ledger</dd>
-                </div>
-              </dl>
-            </div>
           </div>
+        </section>
 
-          <div className="flex flex-col justify-center bg-white p-6 text-[#1E2421] sm:p-8 lg:p-10">
+        {/* Right Sign In Card */}
+        <section className="lg:col-span-5">
+          <div className="rounded-3xl border border-[#E6E0D4] bg-white p-7 shadow-[0_20px_50px_-24px_rgba(30,36,33,0.18)] sm:p-9">
             <div className="mb-6 flex items-start gap-3">
-              <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg border border-[#E6E0D4] bg-[#F5F2EC] text-[#1F2D2B]">
+              <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl border border-[#E6E0D4] bg-[#F5F2EC] text-[#1F2D2B]">
                 <LockIcon className="h-4 w-4" />
               </div>
               <div>
-                <h2 className="text-lg font-semibold text-[#1E2421]">Sign in</h2>
+                <h2 className="text-xl font-semibold tracking-tight text-[#1E2421]">Sign in</h2>
                 <p className="mt-0.5 text-xs text-[#66625B]">
-                  Use your assigned SiteStock account to access inventory operations.
+                  Access your SiteStock inventory &amp; billing workspace.
                 </p>
               </div>
             </div>
@@ -187,7 +266,7 @@ export function LoginPage() {
                   <Button
                     variant="secondary"
                     size="sm"
-                    className="w-full border-[#E6E0D4] bg-white text-[#1E2421] hover:bg-[#F5F2EC]"
+                    className="w-full"
                     onClick={() => void retrySession()}
                   >
                     Retry Session Check
@@ -219,7 +298,7 @@ export function LoginPage() {
                     type="email"
                     autoComplete="email"
                     placeholder="name@company.com"
-                    className={`${INPUT_CLASS} border-[#E6E0D4] bg-white text-[#1E2421] placeholder:text-[#9A958C] focus:border-[#C26D3A] focus:ring-[#C26D3A]/20 disabled:bg-[#F5F2EC] disabled:text-[#66625B]`}
+                    className={INPUT_CLASS}
                     disabled={isSubmitting}
                     {...register('email')}
                   />
@@ -236,7 +315,7 @@ export function LoginPage() {
                       type={showPassword ? 'text' : 'password'}
                       autoComplete="current-password"
                       placeholder="Enter your password"
-                      className={`${INPUT_CLASS} border-[#E6E0D4] bg-white pr-10 text-[#1E2421] placeholder:text-[#9A958C] focus:border-[#C26D3A] focus:ring-[#C26D3A]/20 disabled:bg-[#F5F2EC] disabled:text-[#66625B]`}
+                      className={`${INPUT_CLASS} pr-10`}
                       disabled={isSubmitting}
                       {...register('password')}
                     />
@@ -260,20 +339,44 @@ export function LoginPage() {
                 <Button
                   type="submit"
                   variant="primary"
-                  className="w-full border-[#C26D3A] bg-[#C26D3A] text-white hover:border-[#A85A2D] hover:bg-[#A85A2D]"
+                  className="w-full py-2.5"
                   disabled={isSubmitting}
                 >
                   {isSubmitting ? 'Signing in…' : 'Sign in'}
                 </Button>
               </form>
+
+              {/* Quick Demo Account Selector */}
+              <div className="border-t border-[#EFECE4] pt-4">
+                <p className="mb-2 text-[11px] font-medium text-[#7D786F]">
+                  Quick fill demo role (email only — enter password from README):
+                </p>
+                <div className="flex flex-wrap gap-1.5">
+                  {DEMO_ACCOUNTS.map((acct) => (
+                    <button
+                      key={acct.email}
+                      type="button"
+                      title={acct.role}
+                      onClick={() => {
+                        setValue('email', acct.email, { shouldValidate: true });
+                        const pwdInput = document.getElementById('login-password');
+                        pwdInput?.focus();
+                      }}
+                      className="rounded-lg border border-[#E6E0D4] bg-[#FBF9F5] px-2.5 py-1 text-[11px] font-medium text-[#34423F] transition hover:border-[#C26D3A] hover:bg-[#FDF6F1] hover:text-[#A85A2D]"
+                    >
+                      {acct.label}
+                    </button>
+                  ))}
+                </div>
+              </div>
             </div>
           </div>
-        </div>
 
-        <p className="mt-5 text-center text-xs text-[#66625B]">
-          Sessions are managed securely via HttpOnly cookies in server memory.
-        </p>
-      </div>
+          <p className="mt-4 text-center text-xs text-[#66625B]">
+            HttpOnly cookie sessions · Demo in-memory store resets on restart.
+          </p>
+        </section>
+      </main>
     </div>
   );
 }

@@ -15,7 +15,12 @@ import {
 } from '../constants/enums.js';
 import { paginationMetaSchema } from './categories.js';
 import { decimalStringSchema, isoDateSchema, paginationQuerySchema, uuidSchema } from './common.js';
-import { locationTypeSchema, positiveDecimalStringSchema } from './inventory.js';
+import {
+  locationTypeSchema,
+  positiveDecimalStringSchema,
+  stockAlertSchema,
+  stockDeductionSummarySchema,
+} from './inventory.js';
 import { materialUnitSchema } from './materials.js';
 import { currencyCodeSchema, moneyStringSchema } from './purchase-orders.js';
 
@@ -58,6 +63,8 @@ export const billItemInputSchema = z.object({
   unitPrice: decimalStringSchema,
   discountPercent: discountPercentSchema.default(0),
   taxRate: taxRateSchema.default(18),
+  locationType: locationTypeSchema.optional(),
+  locationId: uuidSchema.optional(),
 });
 
 export type BillItemInput = z.infer<typeof billItemInputSchema>;
@@ -81,6 +88,8 @@ export const billItemSchema = z.object({
   taxAmount: moneyStringSchema,
   lineTotal: moneyStringSchema,
   movementId: uuidSchema.optional(),
+  locationType: locationTypeSchema.optional(),
+  locationId: uuidSchema.optional(),
 });
 
 export type BillItemDto = z.infer<typeof billItemSchema>;
@@ -158,6 +167,8 @@ export const billSchema = z.object({
   actorId: z.string().optional(),
   approvedBy: z.string().optional(),
   approvedAt: z.string().optional(),
+  stockDeductions: z.array(stockDeductionSummarySchema).optional(),
+  stockAlerts: z.array(stockAlertSchema).optional(),
 });
 
 export type BillDto = z.infer<typeof billSchema>;
@@ -196,20 +207,13 @@ export const createBillSchema = z
   })
   .superRefine((data, ctx) => {
     if (data.deductStock && data.billType !== 'SUPPLIER_BILL') {
-      if (!data.locationType || !data.locationId) {
-        ctx.addIssue({
-          code: 'custom',
-          path: ['locationId'],
-          message: 'Select a source warehouse or site to deduct inventory stock.',
-        });
-      }
-      const missingMaterial = data.items.some((item) => !item.materialId);
+      const missingMaterial = data.items.some((item) => !item.materialId && !item.skuCode);
       if (missingMaterial) {
         ctx.addIssue({
           code: 'custom',
           path: ['items'],
           message:
-            'Every line item must be linked to a catalog material when stock deduction is enabled.',
+            'Every line item must be linked to a catalog material or SKU code when stock deduction is enabled.',
         });
       }
     }

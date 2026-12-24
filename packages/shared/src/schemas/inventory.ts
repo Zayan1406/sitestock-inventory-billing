@@ -152,3 +152,61 @@ export const paginatedStockMovementsResponseSchema = z.object({
   data: z.array(stockMovementSchema),
   meta: paginationMetaSchema,
 });
+
+export const STOCK_ALERT_SEVERITIES = ['OUT_OF_STOCK', 'CRITICAL_10_PERCENT', 'LOW_STOCK'] as const;
+
+export const stockAlertSeveritySchema = z.enum(STOCK_ALERT_SEVERITIES);
+export type StockAlertSeverity = (typeof STOCK_ALERT_SEVERITIES)[number];
+
+export const stockAlertLocationSchema = z.object({
+  locationType: locationTypeSchema,
+  locationId: uuidSchema,
+  locationCode: z.string(),
+  locationName: z.string(),
+  onHandQty: decimalStringSchema,
+});
+
+export const stockAlertSchema = z.object({
+  materialId: uuidSchema,
+  materialCode: z.string(),
+  materialName: z.string(),
+  unit: materialUnitSchema,
+  onHandQty: decimalStringSchema,
+  referenceQty: decimalStringSchema,
+  reorderLevel: decimalStringSchema.optional(),
+  percentRemaining: z.number().min(0).max(100),
+  severity: stockAlertSeveritySchema,
+  message: z.string(),
+  locations: z.array(stockAlertLocationSchema),
+});
+
+export type StockAlertDto = z.infer<typeof stockAlertSchema>;
+
+export const stockAlertsResponseSchema = z.object({
+  thresholdPercent: z.number().int().positive(),
+  counts: z.object({
+    total: z.number().int().nonnegative(),
+    outOfStock: z.number().int().nonnegative(),
+    criticalTenPercent: z.number().int().nonnegative(),
+    lowStock: z.number().int().nonnegative(),
+  }),
+  alerts: z.array(stockAlertSchema),
+});
+
+export type StockAlertsResponse = z.infer<typeof stockAlertsResponseSchema>;
+
+export const stockDeductionSummarySchema = z.object({
+  materialId: uuidSchema,
+  materialCode: z.string(),
+  materialName: z.string(),
+  unit: materialUnitSchema,
+  deductedQty: positiveDecimalStringSchema,
+  previousQty: decimalStringSchema,
+  remainingQty: decimalStringSchema,
+  locationType: locationTypeSchema,
+  locationId: uuidSchema,
+  locationName: z.string(),
+  percentRemaining: z.number().min(0).max(100),
+});
+
+export type StockDeductionSummaryDto = z.infer<typeof stockDeductionSummarySchema>;

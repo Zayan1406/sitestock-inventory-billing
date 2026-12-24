@@ -674,6 +674,8 @@ export interface BillItem {
   readonly taxAmount: string;
   readonly lineTotal: string;
   readonly movementId?: string | undefined;
+  readonly locationType?: LocationType | undefined;
+  readonly locationId?: string | undefined;
 }
 
 export interface BillPayment {

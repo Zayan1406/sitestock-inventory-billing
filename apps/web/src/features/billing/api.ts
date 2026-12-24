@@ -23,6 +23,10 @@ import {
 import { apiClient, type createApiClient } from '../../lib/api-client.js';
 import { dashboardKeys } from '../dashboard/api.js';
 import { inventoryKeys } from '../inventory/api.js';
+import { materialKeys } from '../materials/api.js';
+import { reportKeys } from '../reports/api.js';
+import { siteKeys } from '../sites/api.js';
+import { warehouseKeys } from '../warehouses/api.js';
 
 export type BillSortField = 'billDate' | 'billNumber' | 'grandTotal' | 'createdAt';
 
@@ -106,16 +110,22 @@ export function usePrintJobs() {
   });
 }
 
+function invalidateAfterBillStockChange(qc: ReturnType<typeof useQueryClient>) {
+  void qc.invalidateQueries({ queryKey: billingKeys.all });
+  void qc.invalidateQueries({ queryKey: inventoryKeys.all });
+  void qc.invalidateQueries({ queryKey: dashboardKeys.all });
+  void qc.invalidateQueries({ queryKey: dashboardKeys.storeStatus() });
+  void qc.invalidateQueries({ queryKey: materialKeys.all });
+  void qc.invalidateQueries({ queryKey: reportKeys.all });
+  void qc.invalidateQueries({ queryKey: warehouseKeys.all });
+  void qc.invalidateQueries({ queryKey: siteKeys.all });
+}
+
 export function useCreateBill() {
   const qc = useQueryClient();
   return useMutation({
     mutationFn: (input: CreateBillRequest) => apiClient.post('/bills', input, billSchema),
-    onSuccess: () => {
-      void qc.invalidateQueries({ queryKey: billingKeys.all });
-      void qc.invalidateQueries({ queryKey: inventoryKeys.all });
-      void qc.invalidateQueries({ queryKey: dashboardKeys.all });
-      void qc.invalidateQueries({ queryKey: dashboardKeys.storeStatus() });
-    },
+    onSuccess: () => invalidateAfterBillStockChange(qc),
   });
 }
 
@@ -123,11 +133,7 @@ export function useIssueBill() {
   const qc = useQueryClient();
   return useMutation({
     mutationFn: (id: string) => apiClient.post(`/bills/${id}/issue`, {}, billSchema),
-    onSuccess: () => {
-      void qc.invalidateQueries({ queryKey: billingKeys.all });
-      void qc.invalidateQueries({ queryKey: inventoryKeys.all });
-      void qc.invalidateQueries({ queryKey: dashboardKeys.all });
-    },
+    onSuccess: () => invalidateAfterBillStockChange(qc),
   });
 }
 
@@ -136,11 +142,7 @@ export function useRecordBillPayment() {
   return useMutation({
     mutationFn: ({ id, input }: { id: string; input: RecordBillPaymentRequest }) =>
       apiClient.post(`/bills/${id}/payments`, input, billSchema),
-    onSuccess: () => {
-      void qc.invalidateQueries({ queryKey: billingKeys.all });
-      void qc.invalidateQueries({ queryKey: inventoryKeys.all });
-      void qc.invalidateQueries({ queryKey: dashboardKeys.all });
-    },
+    onSuccess: () => invalidateAfterBillStockChange(qc),
   });
 }
 
@@ -149,11 +151,7 @@ export function useVoidBill() {
   return useMutation({
     mutationFn: ({ id, reason }: { id: string; reason: string }) =>
       apiClient.post(`/bills/${id}/void`, { reason }, billSchema),
-    onSuccess: () => {
-      void qc.invalidateQueries({ queryKey: billingKeys.all });
-      void qc.invalidateQueries({ queryKey: inventoryKeys.all });
-      void qc.invalidateQueries({ queryKey: dashboardKeys.all });
-    },
+    onSuccess: () => invalidateAfterBillStockChange(qc),
   });
 }
 

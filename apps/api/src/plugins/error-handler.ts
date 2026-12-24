@@ -44,7 +44,7 @@ export function registerErrorHandler(
       !urlPath.startsWith('/api/') &&
       !urlPath.startsWith('/health/')
     ) {
-      let safeDecoded = '/';
+      let safeDecoded: string;
       try {
         safeDecoded = decodeURIComponent(urlPath);
       } catch {

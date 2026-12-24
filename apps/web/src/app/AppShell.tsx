@@ -3,7 +3,10 @@ import { Link, useLocation, useNavigate } from 'react-router';
 import { useIsFetching, useQueryClient } from '@tanstack/react-query';
 import { PERMISSIONS, type PermissionKey, type UserRole } from '@inventory/shared';
 import {
+  AlertIcon,
+  ArrowRightIcon,
   BarChartIcon,
+  BellIcon,
   BoxIcon,
   BuildingIcon,
   CartIcon,
@@ -34,7 +37,7 @@ import { warehouseKeys } from '../features/warehouses/api.js';
 import { siteKeys } from '../features/sites/api.js';
 import { purchaseOrderKeys } from '../features/purchase-orders/api.js';
 import { goodsReceiptKeys } from '../features/goods-receipts/api.js';
-import { inventoryKeys } from '../features/inventory/api.js';
+import { inventoryKeys, useStockAlerts } from '../features/inventory/api.js';
 import { consumptionKeys } from '../features/consumptions/api.js';
 import { returnKeys } from '../features/returns/api.js';
 import { wastageKeys } from '../features/wastages/api.js';
@@ -317,12 +320,17 @@ function isNavItemActive(to: string, pathname: string, search: string): boolean 
 
 export function AppShell({ children }: { children: ReactNode }) {
   const [sidebarOpen, setSidebarOpen] = useState(false);
+  const [alertsOpen, setAlertsOpen] = useState(false);
   const [isLoggingOut, setIsLoggingOut] = useState(false);
   const [logoutError, setLogoutError] = useState<string | null>(null);
   const location = useLocation();
   const navigate = useNavigate();
   const queryClient = useQueryClient();
   const { user, logout, hasAllPermissions, hasRole } = useAuth();
+  const alertsQuery = useStockAlerts(Boolean(user));
+  const alertList = alertsQuery.data?.alerts ?? [];
+  const criticalAlertCount =
+    (alertsQuery.data?.counts.outOfStock ?? 0) + (alertsQuery.data?.counts.criticalTenPercent ?? 0);
 
   const isFetchingDashboard = useIsFetching({ queryKey: dashboardKeys.all }) > 0;
   const isFetchingCategories = useIsFetching({ queryKey: categoryKeys.all }) > 0;
@@ -558,6 +566,110 @@ export function AppShell({ children }: { children: ReactNode }) {
                 Demo Mode — In-memory data
               </span>
             ) : null}
+
+            {/* Live ≤10% Low-Stock Alert Bell */}
+            <div className="relative">
+              <button
+                type="button"
+                onClick={() => setAlertsOpen((prev) => !prev)}
+                aria-label="Stock alerts"
+                aria-expanded={alertsOpen}
+                className="relative inline-flex items-center justify-center rounded-lg border border-[#E2DBCE] bg-white p-1.5 text-[#34423F] shadow-xs transition hover:bg-[#F5F2EC]"
+              >
+                <BellIcon className="h-4 w-4" />
+                {alertList.length > 0 ? (
+                  <span
+                    className={`absolute -right-1.5 -top-1.5 inline-flex h-4 min-w-[16px] items-center justify-center rounded-full px-1 text-[10px] font-bold text-white ${
+                      criticalAlertCount > 0 ? 'bg-[#B3402E]' : 'bg-[#945614]'
+                    }`}
+                  >
+                    {alertList.length}
+                  </span>
+                ) : null}
+              </button>
+
+              {alertsOpen ? (
+                <>
+                  <div
+                    className="fixed inset-0 z-30"
+                    onClick={() => setAlertsOpen(false)}
+                    aria-hidden="true"
+                  />
+                  <div className="fixed right-4 top-16 z-40 w-[340px] max-w-[calc(100vw-2rem)] overflow-hidden rounded-2xl border border-[#E6E0D4] bg-white shadow-[0_16px_40px_-12px_rgba(30,36,33,0.22)] sm:absolute sm:right-0 sm:top-11">
+                    <div className="flex items-center justify-between border-b border-[#EFECE4] bg-[#FAF7F2] px-4 py-3">
+                      <div>
+                        <p className="text-xs font-bold text-[#1E2421]">
+                          Stock Alerts (≤10% Trigger)
+                        </p>
+                        <p className="text-[10px] text-[#66625B]">
+                          {criticalAlertCount} critical/out · {alertList.length} total alerts
+                        </p>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => setAlertsOpen(false)}
+                        aria-label="Close alerts"
+                        className="rounded p-0.5 text-[#7D786F] hover:bg-[#EFECE4] hover:text-[#1E2421]"
+                      >
+                        <CloseIcon className="h-4 w-4" />
+                      </button>
+                    </div>
+                    <div className="max-h-80 divide-y divide-[#F2EFE9] overflow-y-auto">
+                      {alertList.length === 0 ? (
+                        <p className="px-4 py-6 text-center text-xs text-[#66625B]">
+                          No low-stock or ≤10% critical alerts right now.
+                        </p>
+                      ) : (
+                        alertList.map((alert) => {
+                          const isOut = alert.severity === 'OUT_OF_STOCK';
+                          const isCrit = alert.severity === 'CRITICAL_10_PERCENT';
+                          return (
+                            <div key={alert.materialId} className="px-4 py-3 text-xs">
+                              <div className="flex items-start justify-between gap-2">
+                                <div className="flex items-start gap-2">
+                                  <AlertIcon
+                                    className={`mt-0.5 h-3.5 w-3.5 shrink-0 ${
+                                      isOut || isCrit ? 'text-[#B3402E]' : 'text-[#945614]'
+                                    }`}
+                                  />
+                                  <div>
+                                    <p className="font-semibold text-[#1E2421]">
+                                      {alert.materialName}
+                                    </p>
+                                    <p className="mt-0.5 text-[11px] text-[#5F5B53]">
+                                      {alert.percentRemaining}% left · {alert.materialCode}
+                                    </p>
+                                  </div>
+                                </div>
+                                <Link
+                                  to="/inventory/operations?tab=in"
+                                  onClick={() => setAlertsOpen(false)}
+                                  className="inline-flex shrink-0 items-center gap-0.5 rounded-lg bg-[#FDF6F1] px-2 py-1 text-[10px] font-semibold text-[#A85A2D] hover:bg-[#C26D3A] hover:text-white"
+                                >
+                                  Restock
+                                  <ArrowRightIcon className="h-2.5 w-2.5" />
+                                </Link>
+                              </div>
+                              <div className="mt-2 h-1.5 w-full overflow-hidden rounded-full bg-[#EFECE4]">
+                                <div
+                                  className={`h-full rounded-full ${
+                                    isOut || isCrit ? 'bg-[#B3402E]' : 'bg-[#D99B26]'
+                                  }`}
+                                  style={{
+                                    width: `${Math.max(alert.percentRemaining, isOut ? 0 : 4)}%`,
+                                  }}
+                                />
+                              </div>
+                            </div>
+                          );
+                        })
+                      )}
+                    </div>
+                  </div>
+                </>
+              ) : null}
+            </div>
+
             <button
               type="button"
               onClick={handleRefresh}

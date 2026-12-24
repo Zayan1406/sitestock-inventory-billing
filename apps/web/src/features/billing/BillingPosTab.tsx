@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useState } from 'react';
+import { Link } from 'react-router';
 import type {
   BillDto,
   BillType,
@@ -6,20 +7,25 @@ import type {
   LocationType,
   MeasurementUnit,
   PaymentMethod,
+  StockAlertDto,
+  StockDeductionSummaryDto,
 } from '@inventory/shared';
 import { Button, FeedbackBanner, INPUT_CLASS, LABEL_CLASS } from '../../components/ui.js';
 import {
+  AlertIcon,
+  ArrowRightIcon,
   BarcodeIcon,
+  CheckCircleIcon,
   PlusIcon,
   PrinterIcon,
   ReceiptIcon,
   TrashIcon,
 } from '../../components/Icons.js';
 import {
+  formatScaledMoney,
   generateIdempotencyKey,
   getTodayIsoDate,
   parseScaledMoney,
-  formatScaledMoney,
 } from '../../lib/decimal.js';
 import { formatCurrency, formatQuantity } from '../../lib/format.js';
 import { useMaterials } from '../materials/api.js';
@@ -41,12 +47,58 @@ interface DraftLine {
   unitPrice: string;
   discountPercent: number;
   taxRate: number;
+  locationType?: LocationType | undefined;
+  locationId?: string | undefined;
 }
 
 const GST_RATES = [0, 5, 12, 18, 28];
 
 interface BillingPosTabProps {
   onBillCreated: (bill: BillDto, openPrint: boolean) => void;
+}
+
+function playLowStockAlertChime() {
+  try {
+    const AudioCtx =
+      window.AudioContext ||
+      (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
+    if (!AudioCtx) return;
+    const ctx = new AudioCtx();
+    const osc = ctx.createOscillator();
+    const gain = ctx.createGain();
+    osc.type = 'triangle';
+    osc.frequency.setValueAtTime(660, ctx.currentTime);
+    osc.frequency.setValueAtTime(880, ctx.currentTime + 0.14);
+    gain.gain.setValueAtTime(0.08, ctx.currentTime);
+    gain.gain.exponentialRampToValueAtTime(0.001, ctx.currentTime + 0.35);
+    osc.connect(gain);
+    gain.connect(ctx.destination);
+    osc.start();
+    osc.stop(ctx.currentTime + 0.36);
+  } catch {
+    // Ignore audio errors on headless/muted devices
+  }
+}
+
+function notifyBrowserCriticalAlerts(alerts: readonly StockAlertDto[]) {
+  const critical = alerts.filter(
+    (a) => a.severity === 'CRITICAL_10_PERCENT' || a.severity === 'OUT_OF_STOCK',
+  );
+  if (critical.length === 0) return;
+  playLowStockAlertChime();
+  if (
+    typeof window !== 'undefined' &&
+    'Notification' in window &&
+    Notification.permission === 'granted'
+  ) {
+    const first = critical[0]!;
+    new Notification('SiteStock Critical Inventory Alert (≤10%)', {
+      body:
+        critical.length === 1
+          ? first.message
+          : `${critical.length} items are at ≤10% or out of stock, including ${first.materialName}.`,
+    });
+  }
 }
 
 export function BillingPosTab({ onBillCreated }: BillingPosTabProps) {
@@ -68,11 +120,61 @@ export function BillingPosTab({ onBillCreated }: BillingPosTabProps) {
   const machinesQuery = useBillingMachines();
   const createBillMutation = useCreateBill();
 
+  // Fetch ALL stock balances across all warehouses and sites so POS sees every item's true stock
+  const allStockBalancesQuery = useStockBalances({ page: 1, limit: 100 }, true);
+
   const materials = materialsQuery.data?.data ?? [];
   const warehouses = warehousesQuery.data?.data ?? [];
   const sites = sitesQuery.data?.data ?? [];
   const machines = machinesQuery.data?.data ?? [];
   const activeScanner = machines.find((m) => m.protocol === 'HID_SCANNER' && m.isActive);
+
+  const locationNameById = useMemo(() => {
+    const map = new Map<string, string>();
+    for (const w of warehouses) map.set(`WAREHOUSE:${w.id}`, `${w.name} (${w.warehouseCode})`);
+    for (const s of sites) map.set(`SITE:${s.id}`, `${s.name} (${s.siteCode})`);
+    return map;
+  }, [warehouses, sites]);
+
+  const stockInfoByMaterial = useMemo(() => {
+    const map = new Map<
+      string,
+      {
+        totalQty: number;
+        avgUnitCost: string;
+        bestLocationType: LocationType;
+        bestLocationId: string;
+        locations: Array<{ locationType: LocationType; locationId: string; onHandQty: number }>;
+      }
+    >();
+    for (const bal of allStockBalancesQuery.data?.data ?? []) {
+      const qtyNum = Number(bal.onHandQty);
+      if (qtyNum <= 0) continue;
+      const existing = map.get(bal.materialId);
+      if (!existing) {
+        map.set(bal.materialId, {
+          totalQty: qtyNum,
+          avgUnitCost: bal.avgUnitCost,
+          bestLocationType: bal.locationType,
+          bestLocationId: bal.locationId,
+          locations: [
+            { locationType: bal.locationType, locationId: bal.locationId, onHandQty: qtyNum },
+          ],
+        });
+      } else {
+        existing.totalQty += qtyNum;
+        existing.locations.push({
+          locationType: bal.locationType,
+          locationId: bal.locationId,
+          onHandQty: qtyNum,
+        });
+        existing.locations.sort((a, b) => b.onHandQty - a.onHandQty);
+        existing.bestLocationType = existing.locations[0]!.locationType;
+        existing.bestLocationId = existing.locations[0]!.locationId;
+      }
+    }
+    return map;
+  }, [allStockBalancesQuery.data]);
 
   const [billType, setBillType] = useState<BillType>('POS_SALE');
   const [billDate, setBillDate] = useState(getTodayIsoDate());
@@ -100,25 +202,8 @@ export function BillingPosTab({ onBillCreated }: BillingPosTabProps) {
   const [tenderedAmount, setTenderedAmount] = useState('');
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [successMsg, setSuccessMsg] = useState<string | null>(null);
-
-  const stockBalancesQuery = useStockBalances(
-    {
-      page: 1,
-      limit: 100,
-      locationType,
-      warehouseId: locationType === 'WAREHOUSE' ? locationId || undefined : undefined,
-      siteId: locationType === 'SITE' ? locationId || undefined : undefined,
-    },
-    Boolean(locationId),
-  );
-
-  const balanceByMaterial = useMemo(() => {
-    const map = new Map<string, { onHandQty: string; avgUnitCost: string }>();
-    for (const bal of stockBalancesQuery.data?.data ?? []) {
-      map.set(bal.materialId, { onHandQty: bal.onHandQty, avgUnitCost: bal.avgUnitCost });
-    }
-    return map;
-  }, [stockBalancesQuery.data]);
+  const [lastDeductions, setLastDeductions] = useState<StockDeductionSummaryDto[]>([]);
+  const [lastStockAlerts, setLastStockAlerts] = useState<StockAlertDto[]>([]);
 
   useEffect(() => {
     if (!locationId) {
@@ -140,10 +225,22 @@ export function BillingPosTab({ onBillCreated }: BillingPosTabProps) {
   function addMaterialToCart(materialId: string) {
     const mat = materials.find((m) => m.id === materialId);
     if (!mat) return;
-    const bal = balanceByMaterial.get(mat.id);
-    const defaultPrice = bal?.avgUnitCost
-      ? bal.avgUnitCost.replace(/(\.\d{2})\d+$/, '$1')
+    const stockInfo = stockInfoByMaterial.get(mat.id);
+    const defaultPrice = stockInfo?.avgUnitCost
+      ? stockInfo.avgUnitCost.replace(/(\.\d{2})\d+$/, '$1')
       : '100.00';
+
+    // Pick the exact location that holds this material if current default location has none
+    const hasAtSelected = stockInfo?.locations.some(
+      (loc) =>
+        loc.locationType === locationType && loc.locationId === locationId && loc.onHandQty > 0,
+    );
+    const chosenLocType = hasAtSelected
+      ? locationType
+      : (stockInfo?.bestLocationType ?? locationType);
+    const chosenLocId = hasAtSelected
+      ? locationId
+      : (stockInfo?.bestLocationId ?? (locationId || undefined));
 
     setLines((prev) => {
       const existingIdx = prev.findIndex((l) => l.materialId === mat.id);
@@ -166,6 +263,8 @@ export function BillingPosTab({ onBillCreated }: BillingPosTabProps) {
           unitPrice: defaultPrice,
           discountPercent: 0,
           taxRate: 18,
+          locationType: chosenLocType,
+          locationId: chosenLocId,
         },
       ];
     });
@@ -242,6 +341,8 @@ export function BillingPosTab({ onBillCreated }: BillingPosTabProps) {
   async function handleSubmit(issueImmediately: boolean, openPrint: boolean) {
     setErrorMsg(null);
     setSuccessMsg(null);
+    setLastDeductions([]);
+    setLastStockAlerts([]);
 
     if (lines.length === 0) {
       setErrorMsg('Add at least one material or line item to create a bill.');
@@ -249,10 +350,6 @@ export function BillingPosTab({ onBillCreated }: BillingPosTabProps) {
     }
     if (lines.some((l) => !l.description.trim())) {
       setErrorMsg('Every line item needs a description.');
-      return;
-    }
-    if (deductStock && billType !== 'SUPPLIER_BILL' && !locationId) {
-      setErrorMsg('Select a source warehouse or site for inventory deduction.');
       return;
     }
 
@@ -298,6 +395,8 @@ export function BillingPosTab({ onBillCreated }: BillingPosTabProps) {
           unitPrice: l.unitPrice.trim(),
           discountPercent: l.discountPercent,
           taxRate: l.taxRate,
+          locationType: billType === 'SUPPLIER_BILL' ? undefined : l.locationType,
+          locationId: billType === 'SUPPLIER_BILL' ? undefined : l.locationId,
         })),
         initialPayment:
           payAmountStr && payAmountStr !== '0.00'
@@ -317,8 +416,17 @@ export function BillingPosTab({ onBillCreated }: BillingPosTabProps) {
       setExternalMachineRef('');
       setNotes('');
       setSuccessMsg(
-        `Created ${created.billNumber} (${formatCurrency(created.grandTotal, created.currencyCode)}).`,
+        `Processed ${created.billNumber} (${formatCurrency(created.grandTotal, created.currencyCode)})${
+          created.stockDeducted ? ' — inventory automatically deducted.' : '.'
+        }`,
       );
+      if (created.stockDeductions && created.stockDeductions.length > 0) {
+        setLastDeductions(created.stockDeductions);
+      }
+      if (created.stockAlerts && created.stockAlerts.length > 0) {
+        setLastStockAlerts(created.stockAlerts);
+        notifyBrowserCriticalAlerts(created.stockAlerts);
+      }
       onBillCreated(created, openPrint);
     } catch (err) {
       setErrorMsg(err instanceof Error ? err.message : 'Failed to create bill.');
@@ -327,17 +435,93 @@ export function BillingPosTab({ onBillCreated }: BillingPosTabProps) {
 
   return (
     <div className="grid gap-5 lg:grid-cols-12">
-      {/* Left 8 cols: Scanner, Quick Add, Party & Items */}
+      {/* Left 8 cols */}
       <div className="space-y-4 lg:col-span-8">
         {errorMsg ? (
           <FeedbackBanner tone="error" message={errorMsg} onDismiss={() => setErrorMsg(null)} />
         ) : null}
+
         {successMsg ? (
-          <FeedbackBanner
-            tone="success"
-            message={successMsg}
-            onDismiss={() => setSuccessMsg(null)}
-          />
+          <div className="space-y-2 rounded-2xl border border-[#C9E0D1] bg-[#E7F2EB] p-4 text-sm text-[#1F4F35]">
+            <div className="flex items-start justify-between gap-2">
+              <div className="flex items-center gap-2 font-semibold">
+                <CheckCircleIcon className="h-4 w-4 shrink-0 text-[#256341]" />
+                <span>{successMsg}</span>
+              </div>
+              <button
+                type="button"
+                onClick={() => {
+                  setSuccessMsg(null);
+                  setLastDeductions([]);
+                }}
+                className="text-xs font-medium text-[#256341] hover:underline"
+              >
+                Dismiss
+              </button>
+            </div>
+            {lastDeductions.length > 0 ? (
+              <div className="grid gap-1.5 pt-1 sm:grid-cols-2">
+                {lastDeductions.map((d) => (
+                  <div
+                    key={`${d.materialId}-${d.locationId}`}
+                    className="rounded-xl bg-white/80 px-3 py-1.5 text-xs text-[#1E2421]"
+                  >
+                    <p className="font-semibold">
+                      {d.materialName}{' '}
+                      <span className="font-mono text-[#6B7572]">({d.materialCode})</span>
+                    </p>
+                    <p className="text-[#4B4740]">
+                      Stock: <span className="font-mono">{formatQuantity(d.previousQty)}</span> →{' '}
+                      <span className="font-mono font-bold text-[#256341]">
+                        {formatQuantity(d.remainingQty)} {d.unit}
+                      </span>{' '}
+                      at {d.locationName}
+                    </p>
+                  </div>
+                ))}
+              </div>
+            ) : null}
+          </div>
+        ) : null}
+
+        {/* Immediate ≤10% Critical Low-Stock Alert Trigger Banner */}
+        {lastStockAlerts.length > 0 ? (
+          <div
+            role="alert"
+            className="rounded-2xl border border-[#E5B8AF] bg-[#FDF1EE] p-4 text-sm text-[#7A271A]"
+          >
+            <div className="flex flex-wrap items-start justify-between gap-3">
+              <div className="flex items-start gap-2.5">
+                <AlertIcon className="mt-0.5 h-5 w-5 shrink-0 text-[#B3402E]" />
+                <div className="space-y-1.5">
+                  <p className="font-bold">Inventory Low-Stock Alert (≤10% Threshold)</p>
+                  {lastStockAlerts.map((alert) => (
+                    <div key={alert.materialId} className="text-xs">
+                      <p className="font-semibold">{alert.message}</p>
+                      <div className="mt-1 flex max-w-xs items-center gap-2">
+                        <div className="h-1.5 flex-1 overflow-hidden rounded-full bg-[#F2D5CF]">
+                          <div
+                            className="h-full rounded-full bg-[#B3402E]"
+                            style={{
+                              width: `${Math.max(alert.percentRemaining, alert.severity === 'OUT_OF_STOCK' ? 0 : 4)}%`,
+                            }}
+                          />
+                        </div>
+                        <span className="font-mono font-bold">{alert.percentRemaining}% left</span>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              </div>
+              <Link
+                to="/inventory/operations?tab=in"
+                className="inline-flex items-center gap-1 rounded-xl bg-[#B3402E] px-3 py-1.5 text-xs font-semibold text-white hover:bg-[#963425]"
+              >
+                Restock Now
+                <ArrowRightIcon className="h-3 w-3" />
+              </Link>
+            </div>
+          </div>
         ) : null}
 
         {/* Universal Barcode / SKU Scanner Bar */}
@@ -381,8 +565,8 @@ export function BillingPosTab({ onBillCreated }: BillingPosTabProps) {
           ) : null}
 
           <div className="mt-3 flex flex-wrap gap-1.5">
-            {materials.slice(0, 8).map((mat) => {
-              const bal = balanceByMaterial.get(mat.id);
+            {materials.slice(0, 10).map((mat) => {
+              const info = stockInfoByMaterial.get(mat.id);
               return (
                 <button
                   key={mat.id}
@@ -391,12 +575,16 @@ export function BillingPosTab({ onBillCreated }: BillingPosTabProps) {
                   className="inline-flex items-center gap-1.5 rounded-lg border border-[#E6E0D4] bg-[#FBF9F5] px-2.5 py-1 text-xs font-medium text-[#34423F] transition hover:border-[#C26D3A] hover:bg-[#FDF6F1]"
                 >
                   <span>{mat.materialCode}</span>
-                  <span className="max-w-[130px] truncate text-[#6B7572]">{mat.name}</span>
-                  {bal ? (
-                    <span className="rounded bg-[#E7F2EB] px-1.5 py-0.5 text-[10px] font-semibold text-[#256341]">
-                      {formatQuantity(bal.onHandQty)}
-                    </span>
-                  ) : null}
+                  <span className="max-w-[120px] truncate text-[#6B7572]">{mat.name}</span>
+                  <span
+                    className={`rounded px-1.5 py-0.5 text-[10px] font-semibold ${
+                      !info || info.totalQty <= 0
+                        ? 'bg-[#F9E6E2] text-[#A33927]'
+                        : 'bg-[#E7F2EB] text-[#256341]'
+                    }`}
+                  >
+                    {info ? formatQuantity(String(info.totalQty)) : '0'}
+                  </span>
                 </button>
               );
             })}
@@ -417,7 +605,8 @@ export function BillingPosTab({ onBillCreated }: BillingPosTabProps) {
                 onChange={(e) => {
                   const next = e.target.value as BillType;
                   setBillType(next);
-                  if (next === 'SUPPLIER_BILL') setDeductStock(false);
+                  // Always re-enable stock deduction when switching back from SUPPLIER_BILL
+                  setDeductStock(next !== 'SUPPLIER_BILL');
                 }}
               >
                 <option value="POS_SALE">POS / Counter Sale</option>
@@ -516,7 +705,7 @@ export function BillingPosTab({ onBillCreated }: BillingPosTabProps) {
             <div className="mt-3 grid gap-3 border-t border-[#F2EFE9] pt-3 sm:grid-cols-3">
               <div>
                 <label htmlFor="pos-loc-type" className={LABEL_CLASS}>
-                  Stock Source Type
+                  Default Source Type
                 </label>
                 <select
                   id="pos-loc-type"
@@ -533,7 +722,7 @@ export function BillingPosTab({ onBillCreated }: BillingPosTabProps) {
               </div>
               <div>
                 <label htmlFor="pos-loc-id" className={LABEL_CLASS}>
-                  Dispatch Location
+                  Default Dispatch Location
                 </label>
                 <select
                   id="pos-loc-id"
@@ -555,12 +744,12 @@ export function BillingPosTab({ onBillCreated }: BillingPosTabProps) {
                 </select>
               </div>
               <div className="flex items-end pb-2">
-                <label className="flex cursor-pointer items-center gap-2 text-xs font-medium text-[#34423F]">
+                <label className="flex cursor-pointer items-center gap-2 text-xs font-medium text-[#256341]">
                   <input
                     type="checkbox"
                     checked={deductStock}
                     onChange={(e) => setDeductStock(e.target.checked)}
-                    className="accent-[#C26D3A]"
+                    className="accent-[#256341]"
                   />
                   <span>Auto-deduct from Inventory Stock</span>
                 </label>
@@ -613,7 +802,7 @@ export function BillingPosTab({ onBillCreated }: BillingPosTabProps) {
               <table className="w-full min-w-[660px] text-left text-xs">
                 <thead>
                   <tr className="border-b border-[#E6E0D4] text-[#6B7572]">
-                    <th className="py-2 pr-2 font-medium">Item / HSN</th>
+                    <th className="py-2 pr-2 font-medium">Item / Stock Source</th>
                     <th className="w-20 py-2 px-1 font-medium">Qty</th>
                     <th className="w-24 py-2 px-1 font-medium">Rate (₹)</th>
                     <th className="w-16 py-2 px-1 font-medium">Disc%</th>
@@ -625,9 +814,13 @@ export function BillingPosTab({ onBillCreated }: BillingPosTabProps) {
                 <tbody className="divide-y divide-[#F2EFE9]">
                   {lines.map((line, idx) => {
                     const calc = lineCalcs[idx]!;
-                    const bal = line.materialId
-                      ? balanceByMaterial.get(line.materialId)
+                    const info = line.materialId
+                      ? stockInfoByMaterial.get(line.materialId)
                       : undefined;
+                    const locLabel =
+                      line.locationType && line.locationId
+                        ? locationNameById.get(`${line.locationType}:${line.locationId}`)
+                        : undefined;
                     return (
                       <tr key={line.key} className="align-top">
                         <td className="py-2 pr-2">
@@ -641,9 +834,16 @@ export function BillingPosTab({ onBillCreated }: BillingPosTabProps) {
                           <div className="mt-1 flex flex-wrap items-center gap-2 text-[10px] text-[#7D786F]">
                             {line.skuCode ? <span>{line.skuCode}</span> : null}
                             <span>Unit: {line.unit}</span>
-                            {bal ? (
-                              <span className="text-[#256341]">
-                                On hand: {formatQuantity(bal.onHandQty)}
+                            {info ? (
+                              <span className="font-semibold text-[#256341]">
+                                On hand: {formatQuantity(String(info.totalQty))} {line.unit}
+                              </span>
+                            ) : line.materialId ? (
+                              <span className="font-semibold text-[#A33927]">Out of stock</span>
+                            ) : null}
+                            {locLabel ? (
+                              <span className="rounded bg-[#F5F2EC] px-1.5 py-0.5 text-[#4B4740]">
+                                From: {locLabel}
                               </span>
                             ) : null}
                             <input
@@ -728,7 +928,7 @@ export function BillingPosTab({ onBillCreated }: BillingPosTabProps) {
         </div>
       </div>
 
-      {/* Right 4 cols: Sticky Summary & Payment Checkout */}
+      {/* Right 4 cols */}
       <div className="space-y-4 lg:col-span-4">
         <div className="sticky top-20 space-y-4 rounded-2xl border border-[#E6E0D4] bg-white p-5 shadow-[0_2px_8px_rgba(30,36,33,0.05)]">
           <div className="flex items-center justify-between border-b border-[#EFECE4] pb-3">
@@ -790,7 +990,6 @@ export function BillingPosTab({ onBillCreated }: BillingPosTabProps) {
             </div>
           </div>
 
-          {/* Payment Tender */}
           <div className="space-y-3 rounded-xl border border-[#E6E0D4] bg-[#FBF9F5] p-3.5">
             <label className="flex cursor-pointer items-center justify-between text-xs font-semibold text-[#1E2421]">
               <span>Collect Payment Now</span>
@@ -890,7 +1089,7 @@ export function BillingPosTab({ onBillCreated }: BillingPosTabProps) {
               onClick={() => void handleSubmit(true, true)}
             >
               <PrinterIcon className="h-4 w-4" />
-              {createBillMutation.isPending ? 'Generating…' : 'Create Bill & Print Receipt'}
+              {createBillMutation.isPending ? 'Processing…' : 'Create Bill & Print Receipt'}
             </Button>
             <Button
               variant="secondary"

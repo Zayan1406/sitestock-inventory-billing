@@ -14,10 +14,14 @@ import type {
   PrintJobStatus,
   RecordBillPaymentRequest,
   RenderedReceiptResponse,
+  StockAlertDto,
+  StockDeductionSummaryDto,
   UpdateBillingMachineRequest,
 } from '@inventory/shared';
 import { AppError, ConflictError, NotFoundError } from '../../lib/errors.js';
 import { calculateLineTotal, formatMoney, parseMoney } from '../../lib/money.js';
+import { formatDecimalQuantity, parseDecimalQuantity } from '../../lib/quantity.js';
+import { computeStockAlerts } from '../inventory/stock-alerts.service.js';
 import { paginate } from '../../lib/pagination.js';
 import type {
   Bill,
@@ -85,7 +89,13 @@ function calculateBillLinesAndTotals(
   let taxTotalScaled = 0n;
 
   const items: BillItem[] = input.items.map((item) => {
-    const material = item.materialId ? store.materials.getById(item.materialId) : null;
+    const material = item.materialId
+      ? store.materials.getById(item.materialId)
+      : item.skuCode
+        ? store.materials.findOne(
+            (m) => m.materialCode.toLowerCase() === item.skuCode!.trim().toLowerCase(),
+          )
+        : null;
     if (item.materialId && !material) {
       throw new NotFoundError('Material', item.materialId);
     }
@@ -113,7 +123,7 @@ function calculateBillLinesAndTotals(
 
     return {
       id: randomUUID(),
-      materialId: item.materialId,
+      materialId: material?.id ?? item.materialId,
       skuCode: item.skuCode ?? material?.materialCode,
       description: item.description || material?.name || 'Item',
       hsnCode: item.hsnCode,
@@ -129,6 +139,8 @@ function calculateBillLinesAndTotals(
       igstAmount: formatMoney(igst),
       taxAmount: formatMoney(tax),
       lineTotal: formatMoney(lineTotalScaled),
+      locationType: item.locationType,
+      locationId: item.locationId,
     };
   });
 
@@ -161,24 +173,102 @@ function calculateBillLinesAndTotals(
   };
 }
 
+function resolveStockLocationName(
+  store: DataStore,
+  locationType: 'WAREHOUSE' | 'SITE',
+  locationId: string,
+): string {
+  if (locationType === 'WAREHOUSE') {
+    return store.warehouses.getById(locationId)?.name ?? 'Warehouse';
+  }
+  return store.sites.getById(locationId)?.name ?? 'Site';
+}
+
+function pickSourceLocationForItem(
+  store: DataStore,
+  materialId: string,
+  requiredQtyScaled: bigint,
+  preferredType?: 'WAREHOUSE' | 'SITE',
+  preferredId?: string,
+): { locationType: 'WAREHOUSE' | 'SITE'; locationId: string } {
+  if (preferredType && preferredId) {
+    const preferredBal = store.stockBalances.getByLocationAndMaterial(
+      preferredType,
+      preferredId,
+      materialId,
+    );
+    if (preferredBal && parseDecimalQuantity(preferredBal.onHandQty) >= requiredQtyScaled) {
+      return { locationType: preferredType, locationId: preferredId };
+    }
+  }
+  // Automatically pick the warehouse or site holding enough stock for this material
+  const candidates = store.stockBalances
+    .listByMaterial(materialId)
+    .filter((b) => parseDecimalQuantity(b.onHandQty) >= requiredQtyScaled)
+    .sort((a, b) => {
+      if (a.locationType !== b.locationType) {
+        return a.locationType === 'WAREHOUSE' ? -1 : 1;
+      }
+      const diff = parseDecimalQuantity(b.onHandQty) - parseDecimalQuantity(a.onHandQty);
+      return diff > 0n ? -1 : diff < 0n ? 1 : 0;
+    });
+  if (candidates[0]) {
+    return {
+      locationType: candidates[0].locationType,
+      locationId: candidates[0].locationId,
+    };
+  }
+  if (preferredType && preferredId) {
+    return { locationType: preferredType, locationId: preferredId };
+  }
+  const mat = store.materials.getById(materialId);
+  throw new AppError(
+    409,
+    'INSUFFICIENT_STOCK',
+    `Insufficient stock across all warehouses and sites for ${mat?.name ?? materialId}.`,
+  );
+}
+
 async function deductStockForBill(
   store: DataStore,
   billNumber: string,
-  locationType: 'WAREHOUSE' | 'SITE',
-  locationId: string,
+  fallbackLocationType: 'WAREHOUSE' | 'SITE' | undefined,
+  fallbackLocationId: string | undefined,
   items: BillItem[],
   actorId?: string,
-): Promise<BillItem[]> {
+): Promise<{
+  items: BillItem[];
+  stockDeductions: StockDeductionSummaryDto[];
+  stockAlerts: StockAlertDto[];
+}> {
   const updatedItems: BillItem[] = [];
+  const stockDeductions: StockDeductionSummaryDto[] = [];
+  const affectedMaterialIds: string[] = [];
+
   for (const item of items) {
     if (!item.materialId) {
       updatedItems.push(item);
       continue;
     }
+    const qtyScaled = parseDecimalQuantity(item.quantity);
+    const chosen = pickSourceLocationForItem(
+      store,
+      item.materialId,
+      qtyScaled,
+      item.locationType ?? fallbackLocationType,
+      item.locationId ?? fallbackLocationId,
+    );
+    const beforeBal = store.stockBalances.getByLocationAndMaterial(
+      chosen.locationType,
+      chosen.locationId,
+      item.materialId,
+    );
+    const previousQty = beforeBal?.onHandQty ?? '0.0000';
+
     const result = await store.stockTransactions.applyTransaction({
       materialId: item.materialId,
-      locationType,
-      locationId,
+      locationType: chosen.locationType,
+      locationId: chosen.locationId,
       unit: item.unit,
       movementType: 'STOCK_OUT',
       direction: 'OUT',
@@ -190,16 +280,62 @@ async function deductStockForBill(
       idempotencyKey: `bill-out-${billNumber}-${item.id}`,
       actorId,
     });
-    updatedItems.push({ ...item, movementId: result.movement.id });
+
+    affectedMaterialIds.push(item.materialId);
+    updatedItems.push({
+      ...item,
+      movementId: result.movement.id,
+      locationType: chosen.locationType,
+      locationId: chosen.locationId,
+    });
+
+    const material = store.materials.getById(item.materialId);
+    const remainingQty = result.balance.onHandQty;
+    const matAlerts = computeStockAlerts(store, [item.materialId]);
+    const alertForMat = matAlerts.alerts[0];
+    const percentRemaining = alertForMat
+      ? alertForMat.percentRemaining
+      : (() => {
+          const prevScaled = parseDecimalQuantity(previousQty);
+          const remScaled = parseDecimalQuantity(remainingQty);
+          return prevScaled > 0n
+            ? Math.min(100, Number((remScaled * 1000n) / prevScaled) / 10)
+            : 100;
+        })();
+
+    stockDeductions.push({
+      materialId: item.materialId,
+      materialCode: material?.materialCode ?? item.skuCode ?? 'ITEM',
+      materialName: material?.name ?? item.description,
+      unit: item.unit,
+      deductedQty: formatDecimalQuantity(qtyScaled),
+      previousQty,
+      remainingQty,
+      locationType: chosen.locationType,
+      locationId: chosen.locationId,
+      locationName: resolveStockLocationName(store, chosen.locationType, chosen.locationId),
+      percentRemaining,
+    });
   }
-  return updatedItems;
+
+  const stockAlerts =
+    affectedMaterialIds.length > 0
+      ? computeStockAlerts(store, Array.from(new Set(affectedMaterialIds))).alerts
+      : [];
+
+  return { items: updatedItems, stockDeductions, stockAlerts };
 }
+
+export type BillWithStockMeta = Bill & {
+  stockDeductions?: StockDeductionSummaryDto[];
+  stockAlerts?: StockAlertDto[];
+};
 
 export async function createBill(
   store: DataStore,
   input: CreateBillRequest,
   actorId?: string,
-): Promise<Bill> {
+): Promise<BillWithStockMeta> {
   if (input.idempotencyKey) {
     const existing = store.bills.findOne((b) => b.idempotencyKey === input.idempotencyKey);
     if (existing) return existing;
@@ -228,12 +364,11 @@ export async function createBill(
 
   let finalItems = calc.items;
   let stockDeducted = false;
+  let stockDeductions: StockDeductionSummaryDto[] | undefined;
+  let stockAlerts: StockAlertDto[] | undefined;
 
   if (shouldIssue && input.deductStock && input.billType !== 'SUPPLIER_BILL') {
-    if (!input.locationType || !input.locationId) {
-      throw new AppError(400, 'BAD_REQUEST', 'Select a source warehouse or site to deduct stock.');
-    }
-    finalItems = await deductStockForBill(
+    const deducted = await deductStockForBill(
       store,
       billNumber,
       input.locationType,
@@ -241,7 +376,10 @@ export async function createBill(
       calc.items,
       actorId,
     );
-    stockDeducted = true;
+    finalItems = deducted.items;
+    stockDeductions = deducted.stockDeductions;
+    stockAlerts = deducted.stockAlerts;
+    stockDeducted = deducted.stockDeductions.length > 0;
   }
 
   const payments: BillPayment[] = [];
@@ -267,7 +405,7 @@ export async function createBill(
   const paymentStatus = computePaymentStatus(paidScaled, calc.grandTotalScaled);
   const status = !shouldIssue ? 'DRAFT' : paymentStatus === 'PAID' ? 'PAID' : 'ISSUED';
 
-  return store.bills.create({
+  const createdRecord = store.bills.create({
     billNumber,
     billType: input.billType,
     status,
@@ -309,6 +447,11 @@ export async function createBill(
     approvedAt: shouldIssue ? new Date().toISOString() : undefined,
     idempotencyKey: input.idempotencyKey,
   });
+  return {
+    ...createdRecord,
+    ...(stockDeductions ? { stockDeductions } : {}),
+    ...(stockAlerts ? { stockAlerts } : {}),
+  };
 }
 
 export function listBills(store: DataStore, query: ListBillsQuery): PaginatedBillsResponse {
@@ -367,7 +510,11 @@ export function getBillById(store: DataStore, id: string): Bill {
   return bill;
 }
 
-export async function issueBill(store: DataStore, id: string, actorId?: string): Promise<Bill> {
+export async function issueBill(
+  store: DataStore,
+  id: string,
+  actorId?: string,
+): Promise<BillWithStockMeta> {
   const bill = getBillById(store, id);
   if (bill.status === 'VOID') {
     throw new ConflictError('BILL_VOID', 'Voided bills cannot be issued.');
@@ -378,15 +525,10 @@ export async function issueBill(store: DataStore, id: string, actorId?: string):
 
   let items = bill.items;
   let stockDeducted = bill.stockDeducted;
+  let stockDeductions: StockDeductionSummaryDto[] | undefined;
+  let stockAlerts: StockAlertDto[] | undefined;
   if (bill.deductStock && !bill.stockDeducted && bill.billType !== 'SUPPLIER_BILL') {
-    if (!bill.locationType || !bill.locationId) {
-      throw new AppError(
-        400,
-        'BAD_REQUEST',
-        'Bill has no source location configured for stock deduction.',
-      );
-    }
-    items = await deductStockForBill(
+    const deducted = await deductStockForBill(
       store,
       bill.billNumber,
       bill.locationType,
@@ -394,7 +536,10 @@ export async function issueBill(store: DataStore, id: string, actorId?: string):
       bill.items,
       actorId,
     );
-    stockDeducted = true;
+    items = deducted.items;
+    stockDeductions = deducted.stockDeductions;
+    stockAlerts = deducted.stockAlerts;
+    stockDeducted = deducted.stockDeductions.length > 0;
   }
 
   const nextStatus = bill.paymentStatus === 'PAID' ? 'PAID' : 'ISSUED';
@@ -406,7 +551,11 @@ export async function issueBill(store: DataStore, id: string, actorId?: string):
     approvedAt: new Date().toISOString(),
   });
   if (!updated) throw new NotFoundError('Bill', id);
-  return updated;
+  return {
+    ...updated,
+    ...(stockDeductions ? { stockDeductions } : {}),
+    ...(stockAlerts ? { stockAlerts } : {}),
+  };
 }
 
 export async function recordBillPayment(
@@ -414,7 +563,7 @@ export async function recordBillPayment(
   id: string,
   input: RecordBillPaymentRequest,
   actorId?: string,
-): Promise<Bill> {
+): Promise<BillWithStockMeta> {
   const bill = getBillById(store, id);
   if (bill.status === 'VOID') {
     throw new ConflictError('BILL_VOID', 'Cannot record a payment on a voided bill.');
@@ -442,15 +591,10 @@ export async function recordBillPayment(
 
   let items = bill.items;
   let stockDeducted = bill.stockDeducted;
-  if (
-    bill.status === 'DRAFT' &&
-    bill.deductStock &&
-    !bill.stockDeducted &&
-    bill.billType !== 'SUPPLIER_BILL' &&
-    bill.locationType &&
-    bill.locationId
-  ) {
-    items = await deductStockForBill(
+  let stockDeductions: StockDeductionSummaryDto[] | undefined;
+  let stockAlerts: StockAlertDto[] | undefined;
+  if (bill.deductStock && !bill.stockDeducted && bill.billType !== 'SUPPLIER_BILL') {
+    const deducted = await deductStockForBill(
       store,
       bill.billNumber,
       bill.locationType,
@@ -458,7 +602,10 @@ export async function recordBillPayment(
       bill.items,
       actorId,
     );
-    stockDeducted = true;
+    items = deducted.items;
+    stockDeductions = deducted.stockDeductions;
+    stockAlerts = deducted.stockAlerts;
+    stockDeducted = deducted.stockDeductions.length > 0;
   }
 
   const status =
@@ -473,7 +620,11 @@ export async function recordBillPayment(
     status,
   });
   if (!updated) throw new NotFoundError('Bill', id);
-  return updated;
+  return {
+    ...updated,
+    ...(stockDeductions ? { stockDeductions } : {}),
+    ...(stockAlerts ? { stockAlerts } : {}),
+  };
 }
 
 export async function voidBill(
@@ -487,13 +638,16 @@ export async function voidBill(
     return bill;
   }
 
-  if (bill.stockDeducted && bill.locationType && bill.locationId) {
+  if (bill.stockDeducted) {
     for (const item of bill.items) {
       if (!item.materialId) continue;
+      const revLocType = item.locationType ?? bill.locationType;
+      const revLocId = item.locationId ?? bill.locationId;
+      if (!revLocType || !revLocId) continue;
       await store.stockTransactions.applyTransaction({
         materialId: item.materialId,
-        locationType: bill.locationType,
-        locationId: bill.locationId,
+        locationType: revLocType,
+        locationId: revLocId,
         unit: item.unit,
         movementType: 'REVERSAL',
         direction: 'IN',

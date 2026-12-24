@@ -3,6 +3,8 @@ import {
   BarChartIcon,
   ClipboardCheckIcon,
   FlameIcon,
+  PrinterIcon,
+  ReceiptIcon,
   SwapIcon,
   TagIcon,
   UndoIcon,
@@ -12,6 +14,9 @@ import {
 import { OverviewSection } from './components/OverviewSection.js';
 
 const QUICK_LINKS = [
+  { label: 'POS Billing', to: '/billing', icon: ReceiptIcon },
+  { label: 'Invoices & Bills', to: '/billing?tab=bills', icon: ReceiptIcon },
+  { label: 'Billing Machines', to: '/billing/machines', icon: PrinterIcon },
   { label: 'Warehouses', to: '/warehouses', icon: WarehouseIcon },
   { label: 'Stock Transfers', to: '/inventory/transfers', icon: SwapIcon },
   { label: 'Goods Receiving', to: '/goods-receipts', icon: ClipboardCheckIcon },

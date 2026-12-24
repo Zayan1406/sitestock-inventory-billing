@@ -197,4 +197,54 @@ describe('Billing System & Universal Billing Machine Engine', () => {
     expect(summary.totalBills).toBeGreaterThanOrEqual(4);
     expect(summary.totalMachines).toBeGreaterThanOrEqual(5);
   });
+
+  it('auto-resolves the holding warehouse/site and triggers a CRITICAL_10_PERCENT alert when <=10% remains', async () => {
+    const store = createDataStore();
+    store.loadDemoDataOnce();
+
+    // WH-CTR does NOT hold M-Sand (WH-NTH holds 2400 cft)
+    const whCentral = store.warehouses.findOne((w) => w.warehouseCode === 'WH-CTR')!;
+    const whNorth = store.warehouses.findOne((w) => w.warehouseCode === 'WH-NTH')!;
+    const mSand = store.materials.findOne((m) => m.materialCode === 'MAT-AGG-001')!;
+
+    // Sell 2180 out of 2400 cft -> 220 cft left (9.2% remaining <= 10%)
+    const bill = await createBill(store, {
+      billType: 'POS_SALE',
+      billDate: '2026-12-24',
+      currencyCode: 'INR',
+      supplyType: 'INTRA_STATE',
+      partyName: 'Highway Paving Co',
+      locationType: 'WAREHOUSE',
+      locationId: whCentral.id, // intentionally wrong default location
+      deductStock: true,
+      issueImmediately: true,
+      autoRoundOff: false,
+      items: [
+        {
+          skuCode: mSand.materialCode, // auto-resolve materialId by SKU
+          description: mSand.name,
+          unit: mSand.unit,
+          quantity: '2180',
+          unitPrice: '55.00',
+          discountPercent: 0,
+          taxRate: 5,
+        },
+      ],
+    });
+
+    expect(bill.stockDeducted).toBe(true);
+    expect(bill.stockDeductions?.[0]?.locationId).toBe(whNorth.id);
+    expect(Number(bill.stockDeductions?.[0]?.remainingQty)).toBe(220);
+
+    const northBalAfter = store.stockBalances.getByLocationAndMaterial(
+      'WAREHOUSE',
+      whNorth.id,
+      mSand.id,
+    )!;
+    expect(Number(northBalAfter.onHandQty)).toBe(220);
+
+    const critAlert = bill.stockAlerts?.find((a) => a.materialId === mSand.id);
+    expect(critAlert?.severity).toBe('CRITICAL_10_PERCENT');
+    expect(critAlert?.percentRemaining).toBeLessThanOrEqual(10);
+  });
 });

@@ -4,6 +4,7 @@ import {
   paginatedStockMovementsResponseSchema,
   paginatedStockTransfersResponseSchema,
   stockTransactionResponseSchema,
+  stockAlertsResponseSchema,
   stockTransferTransactionResponseSchema,
   type CreateStockTransferRequest,
   type LocationType,
@@ -264,5 +265,15 @@ export function usePostStockTransfer() {
       idempotencyKey: string;
     }) => postStockTransferRequest(apiClient, input, idempotencyKey),
     onSuccess: () => invalidateAfterInventoryMutation(queryClient),
+  });
+}
+
+export function useStockAlerts(enabled = true) {
+  return useQuery({
+    queryKey: [...inventoryKeys.all, 'alerts'] as const,
+    queryFn: () => apiClient.get('/inventory/alerts', stockAlertsResponseSchema),
+    enabled,
+    staleTime: 10_000,
+    refetchInterval: 30_000,
   });
 }

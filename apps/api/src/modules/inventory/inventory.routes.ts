@@ -16,6 +16,7 @@ import {
   stockInRequestSchema,
   stockMovementSchema,
   stockOutRequestSchema,
+  stockAlertsResponseSchema,
   stockTransactionResponseSchema,
   stockTransferSchema,
   stockTransferTransactionResponseSchema,
@@ -40,6 +41,7 @@ import {
   postStockIn,
   postStockOut,
 } from './inventory.service.js';
+import { computeStockAlerts } from './stock-alerts.service.js';
 import {
   getStockTransferById,
   listStockTransfers,
@@ -409,5 +411,23 @@ export async function registerInventoryRoutes(
       }
       return transfer;
     },
+  );
+
+  typedApp.get(
+    '/api/v1/inventory/alerts',
+    {
+      onRequest: canRead,
+      schema: {
+        tags: ['Inventory'],
+        summary:
+          'List critical low-stock alerts (<=10% remaining, out of stock, or below reorder level)',
+        response: {
+          200: stockAlertsResponseSchema,
+          401: apiErrorSchema,
+          403: apiErrorSchema,
+        },
+      },
+    },
+    async () => computeStockAlerts(options.store),
   );
 }
